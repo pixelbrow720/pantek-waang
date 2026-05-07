@@ -15,7 +15,14 @@ class Settings(BaseSettings):
     )
 
     # ── Databento ────────────────────────────────────────────────────────────
+    # ``DATABENTO_API_KEY`` is the legacy single-key fallback used when the
+    # dataset-specific keys below are not set. New deployments should set
+    # ``DATABENTO_API_KEY_OPRA`` (OPRA Pillar — options) and
+    # ``DATABENTO_API_KEY_GLOBEX`` (GLBX.MDP3 — CME futures) explicitly so each
+    # ingester authenticates with the correct subscription.
     databento_api_key: str = Field(default="", alias="DATABENTO_API_KEY")
+    databento_api_key_opra: str = Field(default="", alias="DATABENTO_API_KEY_OPRA")
+    databento_api_key_globex: str = Field(default="", alias="DATABENTO_API_KEY_GLOBEX")
 
     # ── Database ─────────────────────────────────────────────────────────────
     database_url: str = Field(
@@ -53,6 +60,23 @@ class Settings(BaseSettings):
     @property
     def supported_symbols(self) -> list[str]:
         return [s.strip().upper() for s in self.supported_symbols_raw.split(",") if s.strip()]
+
+    @property
+    def opra_api_key(self) -> str:
+        """API key used to authenticate against OPRA.PILLAR (options).
+
+        Falls back to the legacy ``DATABENTO_API_KEY`` so existing single-key
+        deployments keep working.
+        """
+        return self.databento_api_key_opra or self.databento_api_key
+
+    @property
+    def globex_api_key(self) -> str:
+        """API key used to authenticate against GLBX.MDP3 (CME futures).
+
+        Falls back to the legacy ``DATABENTO_API_KEY``.
+        """
+        return self.databento_api_key_globex or self.databento_api_key
 
 
 @lru_cache

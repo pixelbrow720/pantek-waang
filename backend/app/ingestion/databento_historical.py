@@ -104,7 +104,7 @@ async def run_historical_backfill(writer: OptionsChainWriter | None = None) -> i
     if settings.disable_historical_backfill:
         logger.info("historical_backfill_disabled")
         return 0
-    if not settings.databento_api_key:
+    if not settings.opra_api_key:
         logger.warning("historical_backfill_skipped_no_api_key")
         return 0
 
@@ -121,7 +121,7 @@ async def run_historical_backfill(writer: OptionsChainWriter | None = None) -> i
     end = datetime.now(UTC) - timedelta(minutes=30)
     start = end - timedelta(days=settings.historical_backfill_days)
 
-    client = db.Historical(key=settings.databento_api_key)
+    client = db.Historical(key=settings.opra_api_key)
     total_rows = 0
     for underlying in settings.supported_symbols:
         parent = _parent_symbol(underlying)

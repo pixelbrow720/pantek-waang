@@ -65,7 +65,10 @@ exposes pipeline health.
 
 ```bash
 cp .env.example .env
-# edit .env — at minimum set DATABENTO_API_KEY, ADMIN_PASSWORD, JWT_SECRET
+# edit .env — at minimum set the two Databento keys, ADMIN_PASSWORD, JWT_SECRET:
+#   DATABENTO_API_KEY_OPRA   → OPRA.PILLAR (options)
+#   DATABENTO_API_KEY_GLOBEX → GLBX.MDP3   (CME futures)
+# (the legacy single ``DATABENTO_API_KEY`` is still honoured as a fallback)
 docker compose up --build
 ```
 
@@ -90,7 +93,9 @@ is ingested.
 
 | Variable                       | Default                                | Notes                                                       |
 |--------------------------------|----------------------------------------|-------------------------------------------------------------|
-| `DATABENTO_API_KEY`            | —                                      | Required for live + historical ingestion.                   |
+| `DATABENTO_API_KEY_OPRA`       | —                                      | API key for OPRA.PILLAR (live + historical options).        |
+| `DATABENTO_API_KEY_GLOBEX`     | —                                      | API key for GLBX.MDP3 (CME ES/NQ futures live tape).        |
+| `DATABENTO_API_KEY`            | —                                      | Legacy single-key fallback used if the two above are empty. |
 | `DATABASE_URL`                 | `postgresql+asyncpg://options:options@db:5432/options_db` | Async SQLAlchemy URL.       |
 | `ADMIN_USERNAME`               | `admin`                                | Admin dashboard login.                                      |
 | `ADMIN_PASSWORD`               | `changeme`                             | Plain text **or** bcrypt hash starting with `$2`.           |
@@ -279,7 +284,8 @@ cd frontend && npm run lint && npm run typecheck
 
 ## Troubleshooting
 
-**Live ingestion is failing with auth errors.** Confirm `DATABENTO_API_KEY` is
+**Live ingestion is failing with auth errors.** Confirm `DATABENTO_API_KEY_OPRA`
+(for options) and `DATABENTO_API_KEY_GLOBEX` (for futures) are
 set in `.env` and that the key has OPRA Pillar live + historical access.
 
 **Compute pipeline reports `pipeline_no_data` for a symbol.** Either no data

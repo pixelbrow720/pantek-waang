@@ -226,6 +226,8 @@ export interface InspectorIngesterDiag {
   last_record_at?: string | null;
   connection_attempts?: number;
   last_error?: string | null;
+  system_messages?: string[];
+  error_messages?: string[];
   parents?: string[];
   supported_symbols?: string[];
   error?: string;

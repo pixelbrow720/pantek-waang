@@ -333,6 +333,26 @@ export function DataInspectorPage() {
                           <span className="font-mono text-rose-300">{diag.last_error}</span>
                         </div>
                       )}
+                      {(diag.error_messages ?? []).length > 0 && (
+                        <div className="break-all">
+                          <div className="text-muted-foreground">Recent gateway errors:</div>
+                          <ul className="font-mono text-xs text-rose-300 list-disc pl-5">
+                            {(diag.error_messages ?? []).slice(-5).map((m, i) => (
+                              <li key={i}>{m}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {(diag.system_messages ?? []).length > 0 && (
+                        <div className="break-all">
+                          <div className="text-muted-foreground">Recent gateway notes:</div>
+                          <ul className="font-mono text-xs opacity-80 list-disc pl-5">
+                            {(diag.system_messages ?? []).slice(-3).map((m, i) => (
+                              <li key={i}>{m}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                     <div>
                       <div className="text-muted-foreground text-xs mb-1">

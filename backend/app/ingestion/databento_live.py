@@ -77,6 +77,17 @@ def _scale_price(value: Any) -> float | None:
     return f
 
 
+def _coerce_str(value: Any) -> str | None:
+    """Coerce gateway-supplied identifiers (often int) to a Text-friendly str.
+
+    asyncpg refuses to insert an int into a ``Text`` column, which would
+    silently fail an entire ``options_trades`` batch.
+    """
+    if value is None:
+        return None
+    return str(value)
+
+
 class DatabentoLiveIngester:
     """Live OPRA Pillar ingester with an in-memory contract registry."""
 
@@ -110,6 +121,9 @@ class DatabentoLiveIngester:
         self._last_record_at: datetime | None = None
         self._connection_attempts: int = 0
         self._last_error: str | None = None
+        # Captured gateway frames (SystemMsg / ErrorMsg). Most recent first.
+        self._system_messages: list[str] = []
+        self._error_messages: list[str] = []
 
     # ── Diagnostics surface (read by /admin/inspector) ──────────────────────
     def diagnostics(self) -> dict[str, Any]:
@@ -127,6 +141,8 @@ class DatabentoLiveIngester:
             ),
             "connection_attempts": self._connection_attempts,
             "last_error": self._last_error,
+            "system_messages": list(self._system_messages),
+            "error_messages": list(self._error_messages),
             "supported_symbols": self._settings.supported_symbols,
         }
 
@@ -151,7 +167,7 @@ class DatabentoLiveIngester:
         if self._settings.disable_live_ingestion:
             logger.info("live_ingestion_disabled")
             return
-        if not self._settings.databento_api_key:
+        if not self._settings.opra_api_key:
             logger.warning("live_ingestion_skipped_no_api_key")
             return
 
@@ -220,7 +236,7 @@ class DatabentoLiveIngester:
 
         from datetime import timedelta
 
-        client = db.Historical(key=self._settings.databento_api_key)
+        client = db.Historical(key=self._settings.opra_api_key)
         # Use a 30-min buffer below "now" to stay safely inside the published
         # data window (mirrors ``databento_historical.py``).
         end = datetime.now(UTC) - timedelta(minutes=30)
@@ -293,7 +309,7 @@ class DatabentoLiveIngester:
     async def _stream_once(self) -> None:
         import databento as db
 
-        client = db.Live(key=self._settings.databento_api_key)
+        client = db.Live(key=self._settings.opra_api_key)
         for symbol in self._settings.supported_symbols:
             parent = _parent(symbol)
             for schema in self._schemas:
@@ -359,7 +375,24 @@ class DatabentoLiveIngester:
             await self._handle_trade(record)
         elif "Stat" in rtype:
             await self._handle_statistics(record)
-        # Ignore other message types (e.g. system/error records).
+        elif "Error" in rtype:
+            msg = (
+                getattr(record, "err", None)
+                or getattr(record, "msg", None)
+                or str(record)
+            )
+            text = str(msg)[:300]
+            self._last_error = text
+            self._error_messages.append(text)
+            self._error_messages = self._error_messages[-10:]
+            logger.warning("live_gateway_error", msg=text)
+        elif "System" in rtype:
+            msg = getattr(record, "msg", None) or str(record)
+            text = str(msg)[:300]
+            self._system_messages.append(text)
+            self._system_messages = self._system_messages[-10:]
+            logger.info("live_gateway_system", msg=text)
+        # Ignore other message types (symbol-mapping etc.).
 
     def _maybe_log_telemetry(self) -> None:
         loop = asyncio.get_event_loop()
@@ -460,7 +493,7 @@ class DatabentoLiveIngester:
             "size": size_int,
             "bid": bid,
             "ask": ask,
-            "exchange": getattr(record, "publisher_id", None),
+            "exchange": _coerce_str(getattr(record, "publisher_id", None)),
             "side": side,
             "signed_premium": signed_premium,
         })

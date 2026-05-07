@@ -235,7 +235,10 @@ async def _load_futures_trades(session, *, symbols: Sequence[str], start, end):
     df["price"] = pd.to_numeric(df["price"], errors="coerce")
     df["size"] = pd.to_numeric(df["size"], errors="coerce").fillna(0).astype(int)
     df["side"] = df["aggressor"]
-    df["symbol_root"] = df["symbol"].str.extract(r"^([A-Z]+)").iloc[:, 0]
+    # CME outrights are ``ESM6`` / ``NQH7`` — root is the first **two**
+    # letters. ``[A-Z]+`` would greedily match ``ESH`` and drop every row
+    # below; tighten the pattern so the filter actually keeps ES + NQ.
+    df["symbol_root"] = df["symbol"].str.extract(r"^([A-Z]{2})").iloc[:, 0]
     df = df[df["symbol_root"].isin([s.upper() for s in symbols])]
     last: dict[str, float] = {}
     if not df.empty:

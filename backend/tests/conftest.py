@@ -21,6 +21,8 @@ import pytest_asyncio
 
 os.environ.setdefault("APP_TESTING", "1")
 os.environ.setdefault("DATABENTO_API_KEY", "")
+os.environ.setdefault("DATABENTO_API_KEY_OPRA", "")
+os.environ.setdefault("DATABENTO_API_KEY_GLOBEX", "")
 os.environ.setdefault("DISABLE_LIVE_INGESTION", "true")
 os.environ.setdefault("DISABLE_HISTORICAL_BACKFILL", "true")
 os.environ.setdefault("ADMIN_USERNAME", "admin")

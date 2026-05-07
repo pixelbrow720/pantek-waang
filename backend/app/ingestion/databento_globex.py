@@ -26,7 +26,7 @@ subscription tier) the ingester continues with trade tape only.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.config import get_settings
@@ -41,6 +41,10 @@ logger = get_logger(__name__)
 
 DATASET = "GLBX.MDP3"
 DEFAULT_SCHEMAS = ("definition", "trades", "mbp-10")
+# Bootstrap window for historical definition snapshots. Two days is enough
+# to capture the active instrument curve while staying inside the
+# Databento publication window.
+_BOOTSTRAP_DAYS = 2
 # Databento parent symbology requires a ROOT.[FUT|OPT|SPOT] suffix; for CME
 # futures we use ``.FUT`` (e.g. ``ES.FUT`` resolves to the entire ES futures
 # curve). The ``_parent_root`` helper strips the suffix back to ``ES`` for
@@ -103,6 +107,9 @@ class GlobexLiveIngester:
         self._last_error: str | None = None
         self._first_record_at: datetime | None = None
         self._last_record_at: datetime | None = None
+        # Captured gateway frames (SystemMsg / ErrorMsg). Most recent first.
+        self._system_messages: list[str] = []
+        self._error_messages: list[str] = []
 
     def diagnostics(self) -> dict[str, Any]:
         return {
@@ -120,6 +127,8 @@ class GlobexLiveIngester:
             ),
             "connection_attempts": self._connection_attempts,
             "last_error": self._last_error,
+            "system_messages": list(self._system_messages),
+            "error_messages": list(self._error_messages),
         }
 
     # ── Public API ─────────────────────────────────────────────────────────
@@ -148,7 +157,7 @@ class GlobexLiveIngester:
         if self._settings.disable_live_ingestion:
             logger.info("globex_live_disabled")
             return
-        if not self._settings.databento_api_key:
+        if not self._settings.globex_api_key:
             logger.warning("globex_live_skipped_no_api_key")
             return
         try:
@@ -206,10 +215,72 @@ class GlobexLiveIngester:
                 return schema
         return None
 
+    async def _bootstrap_registry(self) -> None:
+        """Pre-populate ``self._registry`` from the historical definition schema.
+
+        Live ``mbp-10`` / ``trades`` records carry only ``instrument_id``,
+        not the human-readable contract symbol. Without a registry every
+        live record is dropped because the lookup in ``_handle_trade`` /
+        ``_handle_mbp`` returns ``None``. Mirrors the OPRA ingester's
+        bootstrap step.
+        """
+        try:
+            import databento as db
+        except ImportError:
+            return
+
+        client = db.Historical(key=self._settings.globex_api_key)
+        end = datetime.now(UTC) - timedelta(minutes=30)
+        start = end - timedelta(days=_BOOTSTRAP_DAYS)
+        loaded = 0
+        for parent in self._parents:
+            try:
+                data = await asyncio.to_thread(
+                    client.timeseries.get_range,
+                    dataset=DATASET,
+                    schema="definition",
+                    symbols=[parent],
+                    stype_in="parent",
+                    start=start,
+                    end=end,
+                )
+                df = await asyncio.to_thread(data.to_df)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "globex_registry_bootstrap_failed",
+                    parent=parent,
+                    error=str(exc),
+                )
+                continue
+            if df is None or df.empty:
+                continue
+            for _, row in df.iterrows():
+                instrument_id = row.get("instrument_id")
+                raw_symbol = row.get("raw_symbol") or row.get("symbol")
+                if instrument_id is None or raw_symbol is None:
+                    continue
+                try:
+                    instrument_id = int(instrument_id)
+                except (TypeError, ValueError):
+                    continue
+                expiration = row.get("expiration") or row.get("expiration_date")
+                self._registry[instrument_id] = {
+                    "symbol": str(raw_symbol).upper(),
+                    "expiration": expiration,
+                    "parent": _parent_from_raw(raw_symbol),
+                }
+                loaded += 1
+        logger.info("globex_registry_bootstrapped", contracts=loaded)
+
     async def _stream_once(self) -> None:
         import databento as db
 
-        client = db.Live(key=self._settings.databento_api_key)
+        # First time only: pre-populate the registry so live trades on
+        # ``mbp-10`` / ``trades`` schemas can be mapped to a contract.
+        if not self._registry:
+            await self._bootstrap_registry()
+
+        client = db.Live(key=self._settings.globex_api_key)
         for parent in self._parents:
             for schema in self._schemas:
                 try:
@@ -249,7 +320,24 @@ class GlobexLiveIngester:
             await self._handle_trade(record)
         elif "MBP" in rtype or "Mbp" in rtype:
             self._handle_mbp(record)
-        # Other types ignored (system / error frames).
+        elif "Error" in rtype:
+            msg = (
+                getattr(record, "err", None)
+                or getattr(record, "msg", None)
+                or str(record)
+            )
+            text = str(msg)[:300]
+            self._last_error = text
+            self._error_messages.append(text)
+            self._error_messages = self._error_messages[-10:]
+            logger.warning("globex_gateway_error", msg=text)
+        elif "System" in rtype:
+            msg = getattr(record, "msg", None) or str(record)
+            text = str(msg)[:300]
+            self._system_messages.append(text)
+            self._system_messages = self._system_messages[-10:]
+            logger.info("globex_gateway_system", msg=text)
+        # Other types ignored (symbol-mapping frames, etc.).
 
     def _handle_definition(self, record: Any) -> None:
         instrument_id = getattr(record, "instrument_id", None)
@@ -318,7 +406,7 @@ class GlobexLiveIngester:
             "aggressor": aggressor,
             "bid": book.get("bid_top"),
             "ask": book.get("ask_top"),
-            "venue": getattr(record, "publisher_id", None),
+            "venue": _coerce_str(getattr(record, "publisher_id", None)),
         })
 
     def _handle_mbp(self, record: Any) -> None:
@@ -397,6 +485,18 @@ def _parent_from_raw(raw_symbol: str | None) -> str | None:
         else:
             break
     return "".join(out).upper() or None
+
+
+def _coerce_str(value: Any) -> str | None:
+    """Coerce gateway-supplied identifiers (often int) to a Text-friendly str.
+
+    asyncpg is strict about types; passing an int into a ``Text`` column
+    raises ``InvalidTextRepresentationError`` and silently fails the whole
+    batch.
+    """
+    if value is None:
+        return None
+    return str(value)
 
 
 _globex_ingester: GlobexLiveIngester | None = None

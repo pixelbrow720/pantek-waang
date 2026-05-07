@@ -8,7 +8,8 @@ The compute pipeline reads from this table to back-fill missing live OI when
 producing GEX-by-OI and OI-walls — see ``processing.loader``.
 
 This task is **best-effort**:
-* If ``DATABENTO_API_KEY`` is not set, the function logs a warning and
+* If neither ``DATABENTO_API_KEY_OPRA`` nor ``DATABENTO_API_KEY`` is set,
+  the function logs a warning and
   returns ``0``.
 * If the Databento subscription does not include statistics on OPRA Pillar,
   the API will respond with a 422 / 404; we log the warning and return ``0``.
@@ -100,7 +101,7 @@ async def fetch_eod_oi_from_databento(
 ) -> list[dict]:
     """Fetch the latest EOD OI rows for ``underlying``. Returns possibly empty list."""
     settings = get_settings()
-    if not settings.databento_api_key:
+    if not settings.opra_api_key:
         logger.warning("eod_oi_skipped_no_api_key", symbol=underlying)
         return []
 
@@ -114,7 +115,7 @@ async def fetch_eod_oi_from_databento(
     start = end - timedelta(days=lookback_days)
 
     parent = _parent_symbol(underlying)
-    client = db.Historical(key=settings.databento_api_key)
+    client = db.Historical(key=settings.opra_api_key)
 
     try:
         data = await asyncio.to_thread(
